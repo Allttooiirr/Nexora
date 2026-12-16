@@ -1,0 +1,13 @@
+create extension if not exists pgcrypto;
+create table if not exists public.organizations(id uuid primary key default gen_random_uuid(),name text not null,industry text,company_size text,country text default 'Kazakhstan',created_at timestamptz default now());
+create table if not exists public.memberships(organization_id uuid references public.organizations(id) on delete cascade,user_id uuid references auth.users(id) on delete cascade,role text not null default 'owner' check(role in('owner','admin','member','viewer')),primary key(organization_id,user_id));
+create table if not exists public.analysis_runs(id uuid primary key default gen_random_uuid(),organization_id uuid not null references public.organizations(id) on delete cascade,created_by uuid references auth.users(id),status text not null default 'draft',task text not null,result jsonb,provider text,model text,created_at timestamptz default now());
+create table if not exists public.recommendations(id uuid primary key default gen_random_uuid(),organization_id uuid not null references public.organizations(id) on delete cascade,analysis_run_id uuid references public.analysis_runs(id) on delete cascade,title text not null,rationale text,evidence jsonb default '[]'::jsonb,confidence numeric,status text default 'proposed',created_at timestamptz default now());
+create or replace function public.is_org_member(org_id uuid) returns boolean language sql stable security definer set search_path=public as $$ select exists(select 1 from public.memberships where organization_id=org_id and user_id=auth.uid()) $$;
+alter table public.organizations enable row level security;alter table public.memberships enable row level security;alter table public.analysis_runs enable row level security;alter table public.recommendations enable row level security;
+create policy "members read organizations" on public.organizations for select using(public.is_org_member(id));
+create policy "authenticated create organization" on public.organizations for insert with check(auth.uid() is not null);
+create policy "members read memberships" on public.memberships for select using(public.is_org_member(organization_id));
+create policy "own membership insert" on public.memberships for insert with check(user_id=auth.uid());
+create policy "members manage analyses" on public.analysis_runs for all using(public.is_org_member(organization_id)) with check(public.is_org_member(organization_id));
+create policy "members manage recommendations" on public.recommendations for all using(public.is_org_member(organization_id)) with check(public.is_org_member(organization_id));
